@@ -89,13 +89,27 @@ a pasta de dados.
 
 ### Rodar à mão
 
+Os comandos precisam rodar **dentro da pasta do projeto**, a que tem o `requirements.txt`. Servem
+para o PowerShell e para o Prompt de Comando:
+
 ```bat
+git clone https://github.com/marcoaof/Cashboard.git
+cd Cashboard
 py -3 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m uvicorn server.main:app --host 127.0.0.1 --port 8000
 ```
 
-Outra porta: defina `WD_PORT` antes de rodar o `.bat` (`set WD_PORT=8080`).
+Já baixou o projeto? Pule o `git clone` e comece pelo `cd`, com o caminho da sua pasta. Depois abra
+`http://localhost:8000` no navegador. Para encerrar, use Ctrl+C.
+
+| Mensagem | O que fazer |
+|---|---|
+| `Could not open requirements file` ou `No module named uvicorn` | O terminal está fora da pasta do projeto. Entre nela com `cd` e repita os comandos |
+| `[Errno 10048]` ao iniciar | A porta 8000 já está em uso, talvez por outro painel aberto. Troque `--port 8000` por `--port 8001` |
+
+Outra porta no `.bat`: defina `WD_PORT` antes de rodar, com `set WD_PORT=8080` no Prompt de Comando ou
+`$env:WD_PORT=8080` no PowerShell.
 
 Os gráficos usam a biblioteca ECharts, carregada de `cdn.jsdelivr.net`. Sem internet, os números e
 as tabelas continuam funcionando e os gráficos não aparecem.
