@@ -144,7 +144,7 @@ async function vigiar() {
   try {
     const s = await api("/api/state");
     conexao(!S.erro, S.erro);
-    const marca = s.fingerprint + s.hoje;   // muda com os arquivos e tambem na virada do dia
+    const marca = s.fingerprint + (s.hoje || (S.d && S.d.hoje));   // muda com os arquivos e na virada do dia; servidor antigo nao manda o dia
     if (marca !== S.marca) {
       if (camadaAberta() || S.editando) return;   // nao atropela quem digita
       const y = window.scrollY, dados = !S.d || s.fingerprint !== S.d.fingerprint;
