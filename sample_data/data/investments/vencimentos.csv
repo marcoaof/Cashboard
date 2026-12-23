@@ -4,3 +4,7 @@ data,evento,ativo,classe,valor_aprox_brl,acao,fonte,status
 2027-09-10,vencimento,LCI Banco Exemplo,Pós-fixado,3000,Reaplicar conforme a politica,dados de exemplo (ficticios),aberto
 2027-12-01,vencimento,LCA Banco Exemplo,IPCA+,4000,Reaplicar conforme a politica,dados de exemplo (ficticios),aberto
 2028-03-15,vencimento,CDB Banco Exemplo,Pós-fixado,5000,Reaplicar conforme a politica,dados de exemplo (ficticios),aberto
+2026-12-10,pagamento,Seguro do carro,,640,Pagar no aplicativo do banco,dados de exemplo (ficticios),aberto
+2026-12-28,pagamento,Fatura do cartão,,850,Pagar até o vencimento,dados de exemplo (ficticios),aberto
+2027-01-05,recebimento,Salário,,6500,Conferir no extrato,dados de exemplo (ficticios),aberto
+2027-01-15,lembrete,Planejar o aporte de janeiro,,,Ver a aba Alocação,dados de exemplo (ficticios),aberto

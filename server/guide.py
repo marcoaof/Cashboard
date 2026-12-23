@@ -48,6 +48,8 @@ EXEMPLOS = {
     "vencimentos": [
         {"data": "2028-03-15", "evento": "vencimento", "ativo": "CDB Banco X", "valor_aprox_brl": "5000",
          "acao": "Decidir onde reaplicar"},
+        {"data": "2026-12-28", "evento": "pagamento", "ativo": "Fatura do cartão", "valor_aprox_brl": "850",
+         "acao": "Pagar até o vencimento"},
     ],
     "despesas": [
         {"data": "2026-11-05", "descricao": "Salário", "categoria": "Salário", "tipo": "Entrada",
@@ -192,6 +194,10 @@ Linhas iguais às que já existem são ignoradas.
   mudar as metas, grave um conjunto novo de linhas com outro nome de versão. As metas somam 100%.
 - **`despesas`**: `tipo` é `Fixo`, `Variável` ou `Entrada`. Conta como renda a entrada com
   `categoria` {renda}. Outras entradas (reembolso, transferência entre contas) não contam.
+- **`vencimentos`** alimenta a Agenda, junto com `despesas` e `transacoes`. Em `evento`, use `pagamento`
+  para conta a pagar e `recebimento` para dinheiro a receber: só esses dois entram nas somas de "a
+  pagar" e "a receber". Outros nomes (`vencimento`, `revisão`, `lembrete`) aparecem só como lembrete.
+  Quando a conta for paga, lance o gasto em `despesas` e peça à pessoa para encerrar a data.
 - **`aportes`**: `planejado` é o plano do mês, `executado` é o que foi feito de fato.
 - **Meta da reserva e aporte mensal** ficam em `parameters` do arquivo `config.local.json`, na pasta
   do painel: `{{"{store.PARAM_RESERVA}": 9000, "{store.PARAM_APORTE}": 1000}}`.
@@ -251,6 +257,7 @@ Regras:
 - Não invente valor nem data. Se algo estiver ilegível ou faltando, pergunte antes de montar o bloco.
 - Use só as tabelas que fizerem sentido. Colunas que você não souber podem ficar vazias.
 - Em despesas, salário e rendimentos entram com categoria {renda}.
+- Em vencimentos, use evento pagamento para conta a pagar, recebimento para dinheiro a receber, ou vencimento, revisão e lembrete para o resto.
 - posicoes é uma foto da carteira: mande todos os investimentos com a mesma data_snapshot. bloco é Carteira, Reserva ou Caixa. Em renda fixa, comece o nome pelo tipo (CDB, LCI, LCA, Tesouro), use quantidade 1 e preco_medio igual ao valor aplicado. Em ETF, FII e BDR, escreva ETF, FII ou BDR em indexador.
 
 Tabelas e colunas:

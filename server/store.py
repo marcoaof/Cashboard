@@ -16,6 +16,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import unicodedata
@@ -155,10 +156,11 @@ TABLES = {
     },
     "vencimentos": {
         "title": "Data importante", "label": "Datas importantes", "path": "data/investments/vencimentos.csv",
-        "about": "Vencimentos, revisões e lembretes.",
+        "about": "Contas a pagar e a receber, vencimentos, revisões e lembretes. Aparecem na Agenda.",
         "columns": [
             _c("data", "date", "Data"),
-            _c("evento", "text", "Tipo", "Ex.: vencimento, revisão, lembrete.", "vencimento"),
+            _c("evento", "text", "Tipo", "Ex.: vencimento, revisão, lembrete. Com pagamento ou recebimento, a Agenda soma "
+               "o valor no que você tem a pagar ou a receber.", "pagamento"),
             _c("ativo", "text", "Sobre o quê", example="LCI Banco X"),
             _c("classe", "text", "Classe", advanced=True),
             _c("valor_aprox_brl", "money", "Valor aproximado (R$)"),
@@ -331,7 +333,10 @@ def backup(full, cfg):
     if not full.is_file():
         return None
     rel = full.relative_to(data_dir(cfg))
-    dest = BACKUPS / datetime.now().strftime("%Y-%m-%d_%H%M%S") / rel
+    hora = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    dest, n = BACKUPS / hora / rel, 2
+    while dest.exists():   # outra gravacao no mesmo segundo: a copia anterior nao se perde
+        dest, n = BACKUPS / f"{hora}-{n}" / rel, n + 1
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(full, dest)
     return str(dest.relative_to(APP_DIR))
@@ -348,9 +353,19 @@ def read_table(name, cfg):
     cols = columns(name)
     if not full.is_file():
         return cols, []
-    with open(full, newline="", encoding="utf-8-sig") as f:
+    try:
+        texto = full.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise StoreError(400, f"O arquivo {full.name} não está em UTF-8. Isso acontece ao salvar pelo "
+                              "Excel. Salve de novo como CSV UTF-8 ou recupere a cópia anterior.")
+    with io.StringIO(texto, newline="") as f:
         reader = csv.DictReader(f)
         header = reader.fieldnames or cols
+        faltam = [c for c in _spec(name)["required"] if c not in header]
+        if faltam:
+            raise StoreError(400, f"O arquivo {full.name} está sem as colunas {', '.join(faltam)}. Confira "
+                                  "se a primeira linha é o cabeçalho e se o separador é a vírgula (o "
+                                  "Excel em português salva com ponto e vírgula).")
         rows = []
         for i, r in enumerate(reader):
             row = {c: (r.get(c) or "") for c in header}
@@ -370,7 +385,8 @@ def _number(v):
     v = v.replace("R$", "").replace(" ", "").replace(" ", "")
     if "," in v:
         v = v.replace(".", "").replace(",", ".")
-    float(v)
+    if not math.isfinite(float(v)):   # float() aceita "nan" e "inf", que quebram todas as somas
+        raise ValueError(v)
     return v
 
 
@@ -399,6 +415,9 @@ def _clean(name, row, header, fonte=None):
                 v = _number(v)
             except ValueError:
                 raise StoreError(400, f"'{rot}' precisa ser um número, como 1234.56.")
+            if c == "valor_brl" and name in ("despesas", "transacoes") and float(v) < 0:
+                raise StoreError(400, f"'{rot}' é sempre positivo. Quem diz se o dinheiro entrou ou saiu "
+                                      f"é o campo '{cols['tipo']['label']}'.")
         if v and t == "fraction":
             try:
                 n = float(_number(v.rstrip("%"))) / (100 if v.endswith("%") else 1)
@@ -716,10 +735,13 @@ def list_docs(cfg):
 
 
 def _doc_path(rel, cfg):
-    rel = _norm(rel)
+    # O caminho e resolvido antes da conferencia: "goals/../rules/x.md" conta como "rules/x.md" e
+    # nao escapa de protected_paths nem de frozen_paths.
+    full = safe_path(rel, cfg)
+    rel = _norm(full.relative_to(data_dir(cfg)))
     if not rel.lower().endswith(".md") or rel.split("/")[0] not in DOC_DIRS:
         raise StoreError(400, "Notas ficam em goals/, rules/, reports/ ou research/, em arquivo .md.")
-    return rel, safe_path(rel, cfg)
+    return rel, full
 
 
 def read_doc(rel, cfg):

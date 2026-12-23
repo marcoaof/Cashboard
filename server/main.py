@@ -58,7 +58,8 @@ def _payload(cfg):
     if _CACHE["chave"] == chave:
         return _CACHE["dados"]
     tables = {n: store.read_table(n, cfg)[1] for n in store.TABLES}
-    data = metrics.build(tables, store.read_parameters(cfg), cfg)
+    data = metrics.build(tables, store.read_parameters(cfg), cfg,
+                         rotulos={n: t["label"] for n, t in store.TABLES.items()})
     data["fingerprint"] = fp
     data["pasta"] = store.describe_dir(store.data_dir(cfg))
     data["exemplo"] = data["pasta"]["sample"]
@@ -100,7 +101,8 @@ def put_config(body: dict = Body(...)):
 # ---------------------------------------------------------------- leitura
 @app.get("/api/state")
 def state():
-    return {"fingerprint": store.fingerprint(store.load_config())}
+    # "hoje" vai junto para a tela virar o dia sozinha: a agenda depende da data, nao so dos arquivos
+    return {"fingerprint": store.fingerprint(store.load_config()), "hoje": date.today().isoformat()}
 
 
 @app.get("/api/dashboard")

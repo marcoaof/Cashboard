@@ -32,7 +32,7 @@ O botão **Adicionar**, no topo, pergunta o que você quer registrar:
 | Atualizar valores | Uma tela só com todos os seus investimentos, para corrigir quanto vale cada um hoje |
 | Compra ou venda | Uma operação feita. Serve para calcular o lucro das vendas |
 | Aporte | O que você planejou investir no mês e o que investiu de fato |
-| Data importante | Vencimento, revisão, lembrete |
+| Data importante | Conta a pagar ou a receber, vencimento, revisão, lembrete. Aparece na Agenda |
 | Metas | Reserva de emergência, aporte mensal e como dividir a carteira |
 | Importar dados | Colar o que a sua IA organizou |
 
@@ -62,6 +62,7 @@ cada tabela e exemplos. O [`AGENTS.md`](AGENTS.md) é a porta de entrada para ag
 | Aba | Conteúdo |
 |---|---|
 | Resumo | Patrimônio total, investimentos, lucro até agora, rendimentos recebidos, gastos do mês, reserva de emergência, plano de aporte e próximas datas |
+| Agenda | O dia escolhido (hoje, de início) com o que entrou, saiu e está previsto; o que ficou para trás; amanhã ou o próximo dia com eventos; calendário do mês e os próximos 30 dias |
 | Investimentos | Cada investimento com valor e lucro, lucro por tipo e as vendas feitas |
 | Alocação | Como a carteira está dividida, comparada com a sua meta, e onde colocar o próximo aporte |
 | Gastos | Renda, gastos, quanto sobrou e para onde foi o dinheiro, mês a mês |
@@ -75,7 +76,8 @@ a pasta de dados.
 ## Seus dados
 
 - Ficam em arquivos comuns (CSV e Markdown) numa pasta sua. Dá para abrir no Excel, fazer cópia e
-  levar para outro lugar.
+  levar para outro lugar. Para editar, prefira a tela: o Excel em português troca a vírgula por
+  ponto e vírgula ao salvar, e aí o painel avisa qual arquivo precisa de ajuste.
 - Antes de qualquer alteração, o painel guarda uma cópia do arquivo em `.backups/`.
 - O servidor só atende o seu computador (`127.0.0.1`). Não há senha: não exponha a porta na rede.
 - O painel não inventa número. Quando falta um dado, ele mostra "n/d" e uma lista do que completar,
@@ -154,6 +156,9 @@ mora em um lugar só, `TABLES` em `server/store.py`: os formulários, a importa�
 - **Quanto guardei:** `(renda − gastos) ÷ renda`, no mês.
 - **Meses de reserva:** reserva dividida pela média de gastos dos últimos 3 meses fechados.
 - **Para chegar na meta:** `meta x (investimentos − caixa destinado à reserva) − valor da classe`.
+- **Agenda:** junta gastos e entradas, compras e vendas e datas importantes. O que já aconteceu entra
+  em "Entrou", "Saiu" e "Investido". Data importante em aberto é prevista até o dia dela e atrasada
+  depois. Só as do tipo `pagamento` e `recebimento` somam em "a pagar" e "a receber".
 - **Simulador:** juros compostos mensais sobre taxa real anual, aporte no fim do mês. É simulação,
   não previsão.
 

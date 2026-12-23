@@ -2,7 +2,7 @@
    As telas de cadastro (adicionar, atualizar valores, metas, importar, IA) ficam em forms.js. */
 "use strict";
 
-const TABS = [["geral", "Resumo", "painel"], ["resultado", "Investimentos", "alta"], ["alocacao", "Alocação", "pizza"],
+const TABS = [["geral", "Resumo", "painel"], ["agenda", "Agenda", "calendario"], ["resultado", "Investimentos", "alta"], ["alocacao", "Alocação", "pizza"],
   ["gastos", "Gastos", "cartao"], ["evolucao", "Evolução", "barras"], ["gestao", "Lançamentos", "lapis"]];
 /* Icones proprios, em traco, que herdam a cor do texto. */
 const ICONES = {
@@ -27,6 +27,11 @@ const ICONES = {
   calendario: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   colar: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a3 3 0 0 1 6 0v1H9zM9 11h6M9 15h4"/>',
   ia: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  entra: '<path d="M17 7L7 17"/><path d="M7 9v8h8"/>',
+  sai: '<path d="M7 17L17 7"/><path d="M9 7h8v8"/>',
+  sino: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  esq: '<path d="M15 6l-6 6 6 6"/>',
+  dir: '<path d="M9 6l6 6-6 6"/>',
   porquinho: '<path d="M4 12a7 6 0 0 1 7-6h3a6 6 0 0 1 5.5 3.6L21 10v4l-1.6.5A6 6 0 0 1 17 17v2.5h-3V18h-3v1.5H8V17a7 6 0 0 1-4-5z"/><path d="M9 6.2V4"/><circle cx="16" cy="11" r=".6"/>',
 };
 const ic = (nome) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome] || ""}</svg>`;
@@ -66,6 +71,7 @@ const S = {
   d: null, schema: null, tab: ls("wd.tab") || "geral", priv: ls("wd.priv") === "1",
   classe: "", tipo: "", mes: null, gestao: "lancamentos", tabela: "despesas", busca: "",
   linhas: null, docs: null, doc: null, editando: false, aporte: null, sim: null, charts: [],
+  agDia: null, agMes: null, agTodos: false, marca: "", erro: "",
 };
 const $ = (id) => document.getElementById(id);
 
@@ -95,7 +101,7 @@ const hojeISO = () => { const d = new Date(); return `${d.getFullYear()}-${Strin
 async function api(path, opt = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opt, body: opt.body ? JSON.stringify(opt.body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.erro || j.detail || `Erro ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(j.erro || (typeof j.detail === "string" ? j.detail : "") || `Erro ${r.status}`), { status: r.status });
   return j;
 }
 function toast(msg, err) {
@@ -106,22 +112,29 @@ function toast(msg, err) {
   toast.t = setTimeout(() => (t.className = "toast"), err ? 6000 : 2600);
 }
 
-function conexao(ok) {
+/* erro: o painel respondeu, mas nao conseguiu ler os dados. Sem erro e sem ok: esta desligado. */
+function conexao(ok, erro) {
   $("sync").className = "sync " + (ok ? "ok" : "err");
-  if (!ok) $("sub").textContent = "Painel desligado";
+  if (!ok) $("sub").textContent = erro ? "Confira os dados" : "Painel desligado";
   else if (S.d) $("sub").textContent = S.d.exemplo ? "Dados de exemplo" : S.d.snapshot ? `Carteira de ${dt(S.d.snapshot)}` : "Tudo salvo";
-  $("b-sync").title = ok ? "O painel acompanha a sua pasta de dados. Clique para recarregar agora." : "O painel não respondeu. Confira se a janela do Cashboard continua aberta e clique para tentar de novo.";
+  $("b-sync").title = ok ? "O painel acompanha a sua pasta de dados. Clique para recarregar agora." : erro ? erro + " Clique para tentar de novo." : "O painel não respondeu. Confira se a janela do Cashboard continua aberta e clique para tentar de novo.";
 }
 async function carregar(silencioso) {
   try {
+    const antes = S.d && S.d.hoje;
     S.d = await api("/api/dashboard");
+    S.erro = ""; S.marca = S.d.fingerprint + S.d.hoje;
+    // virou o dia: quem estava em "Hoje" na agenda continua em hoje
+    if (antes && antes !== S.d.hoje && S.agDia === antes) { S.agDia = null; S.agMes = null; }
     if (!S.schema) S.schema = await api("/api/schema");
     S.linhas = null; S.docs = null;
     conexao(true);
     if (!silencioso) S.mes = null;
     desenhar(true);
   } catch (e) {
-    conexao(false);
+    S.erro = e.status ? e.message : "";
+    conexao(false, S.erro);
+    if (S.erro && !S.d) $("view").innerHTML = card("Não consegui abrir os seus dados", "", `<p>${esc(S.erro)}</p><p class="muted">Corrija o arquivo e o painel abre sozinho.</p><div class="row noprint">${botao("Trocar a pasta de dados", "pasta")}</div>`);
     toast(e.message, true);
   }
 }
@@ -130,13 +143,15 @@ async function vigiar() {
   if (document.hidden) return;   // aba em segundo plano: confere quando voltar
   try {
     const s = await api("/api/state");
-    conexao(true);
-    if (S.d && s.fingerprint !== S.d.fingerprint) {
+    conexao(!S.erro, S.erro);
+    const marca = s.fingerprint + s.hoje;   // muda com os arquivos e tambem na virada do dia
+    if (marca !== S.marca) {
       if (camadaAberta() || S.editando) return;   // nao atropela quem digita
-      const y = window.scrollY;
+      const y = window.scrollY, dados = !S.d || s.fingerprint !== S.d.fingerprint;
+      S.marca = marca;   // se a leitura falhar, so tenta de novo quando algo mudar
       await carregar(true);
       window.scrollTo(0, y);
-      toast("Chegaram dados novos. Painel atualizado.");
+      if (dados && !S.erro) toast("Chegaram dados novos. Painel atualizado.");
     }
   } catch (e) { conexao(false); }
 }
@@ -337,7 +352,7 @@ function vGeral(d) {
   const ordem = d.ordem ? tabela([{ t: "Classe" }, { t: "Onde investir" }, { t: "Valor", n: 1 }], d.ordem.itens.map((i) => [esc(i.classe), esc(i.instrumento), brl(i.valor)]), ["Total", "", brl(d.ordem.total)])
     : vazio("Nenhum aporte planejado", "Planeje quanto investir no mês e em quê.", [["Planejar aporte", "aportes"]]);
   const eventos = d.eventos.length ? tabela([{ t: "Data" }, { t: "O quê" }, { t: "Valor", n: 1 }, { t: "O que fazer" }],
-    d.eventos.slice(0, 6).map((e) => [`<span class="num">${dt(e.data)}</span>`, `${esc(e.ativo)} <span class="tag">${esc(e.evento)}</span>`, e.valor ? brl(e.valor) : "", `<span class="small muted">${esc(e.acao)}</span>`]))
+    d.eventos.slice(0, 6).map((e) => [`<span class="num">${dt(e.data)}</span>`, `${esc(semValor(e.ativo))} <span class="tag">${esc(e.evento)}</span>`, e.valor ? brl(e.valor) : "", `<span class="small muted">${esc(semValor(e.acao))}</span>`]))
     : vazio("Nenhuma data marcada", "Anote vencimentos e lembretes para não perder o prazo.", [["Adicionar data", "vencimentos"]]);
   const ind = !d.indicadores.length ? "" : card("Indicadores do mercado", "Último valor lançado de cada um.", tabela([{ t: "Indicador" }, { t: "Valor", n: 1 }, { t: "Data", n: 1 }],
     d.indicadores.map((i) => [`<span title="Fonte: ${esc(i.fonte)}">${esc(NOMES_IND[i.indicador] || i.indicador)}</span>`, `${i.valor == null ? "n/d" : i.valor.toLocaleString("pt-BR")} ${esc(i.unidade)}`, dt(i.data)])));
@@ -348,7 +363,7 @@ function vGeral(d) {
         ${card("Onde está o dinheiro", "", '<div id="c-tipo" class="chart"></div>')}
         ${card("Lucro por tipo de investimento", "", tipos)}
         ${card(d.ordem ? `Plano de aporte de ${mes(d.ordem.mes)}` : "Plano de aporte", "", ordem)}
-        ${card("Próximas datas", "", eventos)}
+        ${card("Próximas datas", "", eventos, "", d.agenda && d.agenda.eventos.length ? botao("Ver agenda", "agenda", 0, 1) : "")}
         ${ind}
       </section>`,
     depois() { gEvolucao("c-evo", d); gTipos("c-tipo", d); },
@@ -369,6 +384,161 @@ function gTipos(id, d) {
     series: [barra({ data: t.map((x) => +x.valor.toFixed(2)), itemStyle: { color: SERIES[0], borderRadius: [0, 4, 4, 0] },
       label: { show: true, position: "right", color: INK2, formatter: (p) => pct(d.blocos.total ? p.value / d.blocos.total : 0, 1) } })],
   });
+}
+
+/* ---------------------------------------------------------------- aba: agenda */
+/* O servidor monta os eventos e as somas (metrics.agenda). Aqui so filtra, escolhe o dia e desenha.
+   Grupo: chave, nome, nome no plural, icone. A cor de cada grupo vem do CSS (--ag-rec e afins). */
+const GRUPOS_AG = [["recebimento", "Recebimento", "Recebimentos", "entra"], ["gasto", "Gasto", "Gastos", "sai"],
+  ["investimento", "Investimento", "Investimentos", "alta"], ["compromisso", "Compromisso", "Compromissos", "sino"]];
+const grupoAg = (k) => GRUPOS_AG.find((g) => g[0] === k) || [k, k, k, "calendario"];
+const SEMANA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+const MESES_LONGOS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const dois = (n) => String(n).padStart(2, "0");
+const dataDe = (iso) => new Date(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));   // meia-noite local: sem pulo de fuso
+const isoDe = (x) => `${x.getFullYear()}-${dois(x.getMonth() + 1)}-${dois(x.getDate())}`;
+const somaDias = (iso, n) => { const x = dataDe(iso); x.setDate(x.getDate() + n); return isoDe(x); };
+const difDias = (de, ate) => Math.round((dataDe(ate) - dataDe(de)) / 864e5);
+const extenso = (iso, ano) => { const x = dataDe(iso); return `${SEMANA[x.getDay()]}, ${x.getDate()} de ${MESES_LONGOS[x.getMonth()]}${ano ? ` de ${x.getFullYear()}` : ""}`; };
+const inicial = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+/* Texto livre (titulo, "O que fazer") pode trazer valores escritos a mao: com os valores ocultos, eles somem tambem. */
+const semValor = (s) => S.priv ? String(s ?? "").replace(/R\$\s?-?\d[\d.]*(?:,\d+)?/g, "R$ •••••") : s;
+/* Filtros da agenda: grupos ligados, guardados no navegador. Sem nada guardado, todos ligados. */
+const filtroAg = () => { const v = ls("wd.agenda"); return new Set(v == null ? GRUPOS_AG.map((g) => g[0]) : v.split(",").filter(Boolean)); };
+const DICA_AGENDA = "A agenda junta o que você registrou: gastos e entradas, compras e vendas de investimentos e as datas importantes (compromissos). "
+  + "Bolinha cheia: feito, já aconteceu. Bolinha vazada: previsto, ainda vai acontecer. Atrasado: data importante em aberto cuja data já passou. "
+  + "O valor de uma data importante é aproximado.";
+
+function itemAg(e, { data = false, ir = false } = {}) {
+  const [, nome, , icone] = grupoAg(e.grupo);
+  const tipo = e.grupo === "compromisso" && e.rotulo ? `${nome}: ${e.rotulo}` : nome;
+  // entrada com "+" e saida com "-"; investimento e compromisso sem sentido ficam sem sinal
+  const valor = e.valor == null ? "" : e.grupo === "investimento" || !e.sentido ? `<b>${brl(e.valor)}</b>`
+    : e.sentido === "entrada" ? `<b class="pos">${comSinal(e.valor)}</b>` : `<b>${comSinal(-e.valor)}</b>`;
+  const status = { feito: '<span class="tag">feito</span>', previsto: '<span class="tag prev">previsto</span>', atrasado: '<span class="tag crit">atrasado</span>' }[e.status] || "";
+  const corpo = `<span class="ag-ic" aria-hidden="true">${ic(icone)}</span>
+    <span class="ag-txt"><b>${esc(semValor(e.titulo))}</b><span class="small muted">${data ? `${dt(e.data)} · ` : ""}${esc(tipo)}${e.detalhe ? ` · ${esc(semValor(e.detalhe))}` : ""}</span></span>
+    <span class="ag-val">${valor}${status}</span>`;
+  return `<li class="g-${e.grupo} st-${e.status}">${ir
+    ? `<button type="button" class="ag-linha" data-dia="${e.data}" title="Ver o dia ${dt(e.data)}">${corpo}</button>`
+    : `<div class="ag-linha" title="Vem de: ${esc(e.origem)}">${corpo}</div>`}</li>`;
+}
+/* Escolhe um dia: a coluna da esquerda passa a mostrar esse dia e o calendario vai para o mes dele. */
+function escolherDia(iso, daGrade) {
+  S.agDia = iso; S.agMes = iso.slice(0, 7);
+  desenhar();
+  const empilhado = window.innerWidth <= 900;
+  if (daGrade && !empilhado) { const b = document.querySelector(`.ag-d[data-dia="${iso}"]`); if (b) b.focus({ preventScroll: true }); return; }
+  if (!$("ag-dia")) return;
+  $("ag-dia-tit").focus({ preventScroll: true });
+  $("ag-dia").scrollIntoView({ block: "nearest", behavior: poucoMovimento && poucoMovimento.matches ? "auto" : "smooth" });
+}
+function vAgenda(d) {
+  const a = d.agenda, hoje = a.hoje;
+  if (!a.eventos.length) return { html: `${topo(d)}${card("Agenda", "", vazio("Sua agenda ainda está vazia", "Aqui aparecem, dia a dia, o que entrou, o que saiu, o que foi investido e as datas que você marcou.", [["Adicionar data importante", "evento", 1], ["Registrar gasto ou entrada", "despesas"]]))}` };
+  if (!S.agDia) S.agDia = hoje;
+  if (!S.agMes) S.agMes = S.agDia.slice(0, 7);
+  const ativos = filtroAg(), evs = a.eventos.filter((e) => ativos.has(e.grupo)), porDia = {};
+  evs.forEach((e) => (porDia[e.data] ||= []).push(e));
+  const chips = `<div class="filters noprint"><div class="row" role="group" aria-label="O que mostrar na agenda">${GRUPOS_AG.map(([k, , rot]) =>
+    `<button type="button" class="btn chip ${ativos.has(k) ? "on" : ""}" data-grupo="${k}" aria-pressed="${ativos.has(k)}"><i class="ag-cor g-${k}"></i>${rot}</button>`).join("")}</div></div>
+    ${ativos.size ? "" : '<p class="note">Todos os filtros estão desligados. Ligue um acima para ver os eventos.</p>'}`;
+
+  // esquerda: o dia escolhido (hoje, de inicio)
+  const dia = S.agDia, doDia = porDia[dia] || [], t = a.dias[dia] || {}, abertos = (t.previstos || 0) + (t.atrasados || 0);
+  const titulo = dia === hoje ? "Hoje" : dia === a.amanha ? "Amanhã" : dia === somaDias(hoje, -1) ? "Ontem" : "Dia escolhido";
+  const kDia = `<div class="ag-kpis">
+      ${kpi("Entrou", brl(t.entrou || 0), t.a_receber ? `Mais ${brl(t.a_receber)} a receber` : t.resgatado ? `Fora ${brl(t.resgatado)} resgatados` : "", t.entrou ? "pos" : "")}
+      ${kpi("Saiu", brl(t.saiu || 0), t.a_pagar ? `Mais ${brl(t.a_pagar)} a pagar` : t.investido ? `Fora ${brl(t.investido)} investidos` : "")}
+      ${kpi("Previsto", String(abertos), abertos ? inicial([t.atrasados ? plural(t.atrasados, "atrasado", "atrasados") : "", t.valor_aberto ? `cerca de ${brl(t.valor_aberto)}` : ""].filter(Boolean).join(", ")) || "Em aberto" : "Nada em aberto", t.atrasados ? "neg" : "")}
+    </div>`;
+  const lista = doDia.length ? `<ul class="ag-lista">${doDia.map((e) => itemAg(e)).join("")}</ul>`
+    : `<p class="muted ag-nada">${!ativos.size ? "Nenhum filtro ligado." : dia === hoje ? "Nada marcado para hoje." : "Nada registrado neste dia."}</p>`;
+  const atr = ativos.has("compromisso") ? a.eventos.filter((e) => e.status === "atrasado").reverse() : [];   // o mais recente primeiro
+  const atras = !atr.length ? "" : `<div class="ag-atras"><h3>Ficou para trás <span class="tag crit">${atr.length}</span>${dica("Datas importantes em aberto cuja data já passou. " + (d.config.append_only ? "Esta pasta só aceita inclusão: quando resolver, mude a situação para encerrado direto no arquivo." : "Quando resolver, edite a data em Lançamentos e mude a situação para encerrado."))}<span class="empurra"></span>${d.config.append_only ? "" : `<button type="button" class="btn mini noprint" data-acao="datas">Encerrar</button>`}</h3>
+      <ul class="ag-lista">${(S.agTodos ? atr : atr.slice(0, 5)).map((e) => itemAg(e, { data: true, ir: true })).join("")}</ul>
+      ${atr.length > 5 ? `<button type="button" class="link noprint" id="ag-todos">${S.agTodos ? "Mostrar menos" : `Ver todos (${atr.length})`}</button>` : ""}</div>`;
+  const colDia = `<div class="card ag-dia" id="ag-dia"><h2 id="ag-dia-tit" tabindex="-1">${titulo}</h2>
+      <div class="card-acao noprint"><button type="button" class="btn primary mini ag-novo" data-acao="evento" aria-label="Adicionar evento em ${extenso(dia, true)}" title="Adicionar uma data importante neste dia">${ic("mais")}Evento</button></div><div class="sem-sub"></div>
+      <div class="ag-data-row"><p class="ag-data">${extenso(dia, dia.slice(0, 4) !== hoje.slice(0, 4))}</p>${dia !== hoje ? '<button type="button" class="btn mini noprint" id="ag-voltar">Voltar para hoje</button>' : ""}</div>
+      ${kDia}${lista}${atras}</div>`;
+
+  // direita, no topo: amanha ou, se amanha estiver vazio, o proximo dia com eventos
+  const prox = porDia[a.amanha] ? a.amanha : Object.keys(porDia).filter((x) => x > hoje).sort()[0];
+  let faixa = '<p class="muted ag-nada">Nada marcado para os próximos dias.</p>';
+  if (prox) {
+    const es = porDia[prox], n = difDias(hoje, prox), quando = prox.slice(0, 4) === hoje.slice(0, 4) ? dt(prox).slice(0, 5) : dt(prox);
+    faixa = `<p class="ag-quando">${prox === a.amanha ? `<b>${inicial(extenso(prox))}</b>` : `Nada marcado para amanhã. <b>Próximo: ${SEMANA[dataDe(prox).getDay()]}, ${quando}, em ${n} dias</b>`}</p>
+      <ul class="ag-prox">${es.slice(0, 4).map((e) => `<li class="g-${e.grupo}"><i class="ag-cor${e.status === "feito" ? "" : " vaz"}"></i><span title="${esc(semValor(e.titulo))}">${esc(semValor(e.titulo))}</span>${e.valor != null ? `<b>${brl(e.valor)}</b>` : ""}</li>`).join("")}${es.length > 4 ? `<li class="muted">e mais ${es.length - 4}</li>` : ""}</ul>`;
+  }
+  const amanha = card("Amanhã", "", faixa, "ag-amanha", prox && prox !== dia ? `<button type="button" class="btn mini" data-dia="${prox}">Ver o dia</button>` : "");
+
+  // calendario do mes visivel
+  const [ano, m] = S.agMes.split("-").map(Number), n0 = new Date(ano, m - 1, 1).getDay(), nDias = new Date(ano, m, 0).getDate();
+  const noMes = (iso) => iso.slice(0, 7) === S.agMes, foco = noMes(dia) ? dia : noMes(hoje) ? hoje : `${S.agMes}-01`;
+  let grade = '<span class="ag-d fora" aria-hidden="true"></span>'.repeat(n0);
+  for (let n = 1; n <= nDias; n++) {
+    const iso = `${S.agMes}-${dois(n)}`, es = porDia[iso] || [], sem = (n0 + n - 1) % 7;
+    const marcas = es.slice(0, 3).map((e) => `<i class="ag-cor g-${e.grupo}${e.status === "feito" ? "" : " vaz"}${e.status === "atrasado" ? " atr" : ""}"></i>`).join("") + (es.length > 3 ? `<small>+${es.length - 3}</small>` : "");
+    const rot = `${SEMANA[sem]}, ${n} de ${MESES_LONGOS[m - 1]}${iso === hoje ? ", hoje" : ""}, ${es.length ? plural(es.length, "evento", "eventos") : "sem eventos"}`;
+    grade += `<button type="button" class="ag-d${sem === 0 || sem === 6 ? " fds" : ""}${iso === hoje ? " hoje" : ""}${iso === dia ? " sel" : ""}" data-dia="${iso}" aria-label="${rot}" aria-pressed="${iso === dia}"${iso === hoje ? ' aria-current="date"' : ""} tabindex="${iso === foco ? 0 : -1}"><span class="n">${n}</span><span class="marcas">${marcas}</span></button>`;
+  }
+  const tm = a.meses[S.agMes] || {};
+  const cal = card(`Calendário${dica(DICA_AGENDA)}`, "", `<div class="ag-mes">
+        <button type="button" class="btn mini ag-seta noprint" data-mes="-1" aria-label="Mês anterior" title="Mês anterior">${ic("esq")}</button>
+        <h3 aria-live="polite">${MESES_LONGOS[m - 1]} de ${ano}</h3>
+        <button type="button" class="btn mini ag-seta noprint" data-mes="1" aria-label="Próximo mês" title="Próximo mês">${ic("dir")}</button>
+        <span class="empurra"></span><button type="button" class="btn mini noprint" id="ag-hoje">Hoje</button></div>
+      <div class="ag-tot">
+        ${kpi("Recebido", brl(tm.entrou || 0), "", tm.entrou ? "pos" : "")}
+        ${kpi("Gasto", brl(tm.saiu || 0))}
+        ${kpi("Investido", brl(tm.investido || 0), tm.resgatado ? `Resgatado ${brl(tm.resgatado)}` : "")}
+        ${kpi("Previstos", String(tm.previstos || 0), tm.atrasados ? `Mais ${plural(tm.atrasados, "atrasado", "atrasados")}` : "No mês")}
+      </div>
+      <div class="ag-semana" aria-hidden="true">${["dom", "seg", "ter", "qua", "qui", "sex", "sáb"].map((x) => `<span>${x}</span>`).join("")}</div>
+      <div class="ag-grade" id="ag-grade" role="group" aria-label="Dias de ${MESES_LONGOS[m - 1]} de ${ano}">${grade}</div>
+      <p class="ag-legenda small muted"><span><i class="ag-cor"></i>feito</span><span><i class="ag-cor vaz"></i>previsto</span><span><i class="ag-cor vaz atr"></i>atrasado</span></p>`, "ag-cal");
+
+  // direita, embaixo: so o que ainda vai acontecer
+  const fim = somaDias(hoje, 30), p30 = evs.filter((e) => e.status === "previsto" && e.data >= hoje && e.data <= fim), j = a.proximos_30;
+  const pe = ativos.size === GRUPOS_AG.length && (j.a_receber || j.a_pagar) ? `<p class="small muted ag-pe">${[j.a_receber ? `A receber: ${brl(j.a_receber)}` : "", j.a_pagar ? `A pagar: ${brl(j.a_pagar)}` : ""].filter(Boolean).join(". ")}.</p>` : "";
+  const proximos = card("Próximos 30 dias", "Só o que ainda vai acontecer.", p30.length ? `<ul class="ag-lista">${p30.map((e) => itemAg(e, { data: true, ir: true })).join("")}</ul>${pe}` : `<p class="muted ag-nada">Nada previsto até ${dt(fim)}.</p>`);
+
+  return {
+    html: `${topo(d)}${chips}<section class="agenda"><div class="ag-esq">${colDia}</div><div class="ag-dir">${amanha}${cal}${proximos}</div></section>`,
+    depois() {
+      document.documentElement.style.setProperty("--topo", $("top").offsetHeight + "px");   // a coluna do dia gruda logo abaixo do topo
+      const refaz = (seletor) => { desenhar(); const el = document.querySelector(seletor); if (el) el.focus({ preventScroll: true }); };
+      document.querySelectorAll("[data-grupo]").forEach((b) => (b.onclick = () => {
+        const s = filtroAg(), k = b.dataset.grupo;
+        if (s.has(k)) s.delete(k); else s.add(k);
+        ls("wd.agenda", GRUPOS_AG.map((g) => g[0]).filter((x) => s.has(x)).join(","));
+        refaz(`[data-grupo="${k}"]`);
+      }));
+      document.querySelectorAll("#view [data-dia]").forEach((b) => (b.onclick = () => escolherDia(b.dataset.dia, b.classList.contains("ag-d"))));
+      document.querySelectorAll("[data-mes]").forEach((b) => (b.onclick = () => {
+        const x = dataDe(S.agMes + "-01");
+        x.setMonth(x.getMonth() + +b.dataset.mes);
+        S.agMes = isoDe(x).slice(0, 7);
+        refaz(`[data-mes="${b.dataset.mes}"]`);
+      }));
+      $("ag-hoje").onclick = () => escolherDia(hoje, true);
+      if ($("ag-voltar")) $("ag-voltar").onclick = () => escolherDia(hoje, false);
+      if ($("ag-todos")) $("ag-todos").onclick = () => { S.agTodos = !S.agTodos; refaz("#ag-todos"); };
+      /* Setas movem o foco entre os dias (Enter ou espaco escolhe), passando de mes quando precisa. */
+      $("ag-grade").onkeydown = (e) => {
+        const b = e.target.closest(".ag-d[data-dia]"), passo = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+        if (!b || !passo) return;
+        e.preventDefault();
+        const alvo = somaDias(b.dataset.dia, passo);
+        if (!noMes(alvo)) { S.agMes = alvo.slice(0, 7); desenhar(); }
+        const nb = document.querySelector(`.ag-d[data-dia="${alvo}"]`);
+        if (!nb) return;
+        document.querySelectorAll(".ag-d[tabindex='0']").forEach((x) => (x.tabIndex = -1));
+        nb.tabIndex = 0; nb.focus();
+      };
+    },
+  };
 }
 
 /* ---------------------------------------------------------------- aba: investimentos */
@@ -482,7 +652,7 @@ function vGastos(d) {
   if (!S.mes || !d.gastos.some((g) => g.mes === S.mes)) S.mes = d.gastos[d.gastos.length - 1].mes;
   const g = d.gastos.find((x) => x.mes === S.mes);
   const itens = tabela([{ t: "Data" }, { t: "Descrição" }, { t: "Categoria" }, { t: "Tipo" }, { t: "Valor", n: 1 }],
-    g.itens.map((i) => [dt(i.data), `${esc(i.descricao)}${i.obs ? `<br><span class="muted small">${esc(i.obs)}</span>` : ""}`, esc(i.categoria),
+    g.itens.map((i) => [dt(i.data), `${esc(semValor(i.descricao))}${i.obs ? `<br><span class="muted small">${esc(semValor(i.obs))}</span>` : ""}`, esc(i.categoria),
       `<span class="tag ${i.tipo === "Entrada" ? "ok" : ""}">${esc(i.tipo)}</span>`, brl(i.valor)]));
   return {
     html: `${topo(d)}<div class="filters noprint"><label for="s-mes" class="muted">Mês</label>
@@ -586,7 +756,7 @@ function celula(c, v) {
   if (c.type === "fraction") return isNaN(n) ? esc(v) : pct(n, 0);
   if (c.type === "number") return isNaN(n) ? esc(v) : c.name === "quantidade" ? qtd(n) : n.toLocaleString("pt-BR", { maximumFractionDigits: 6 });
   if (c.type === "select") return esc(semParenteses(c.options[v] || v));
-  const t = String(v);
+  const t = String(semValor(v));
   return t.length > 70 ? `<span title="${esc(t)}">${esc(t.slice(0, 70))}…</span>` : esc(t);
 }
 function vGestao(d) {
@@ -725,11 +895,12 @@ function vInicio() {
 }
 
 /* ---------------------------------------------------------------- desenho */
-const VIEWS = { geral: vGeral, alocacao: vAlocacao, resultado: vResultado, gastos: vGastos, evolucao: vEvolucao, gestao: vGestao };
+const VIEWS = { geral: vGeral, agenda: vAgenda, alocacao: vAlocacao, resultado: vResultado, gastos: vGastos, evolucao: vEvolucao, gestao: vGestao };
 function desenhar(animar) {
   const d = S.d;
   if (!d) return;
   animarGraficos = animar === true;
+  document.documentElement.classList.toggle("oculto", S.priv);
   aplicarAparencia();
   lerTema();
   $("b-priv").innerHTML = `${ic(S.priv ? "olhoFechado" : "olho")}<span class="lbl">${S.priv ? "Valores ocultos" : "Ocultar valores"}</span>`;
@@ -742,7 +913,7 @@ function desenhar(animar) {
   document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => irPara(b.dataset.tab)));
   const ativa = $("tab-" + S.tab);
   if (ativa) $("tabs").scrollLeft = Math.max(0, ativa.offsetLeft - ($("tabs").clientWidth - ativa.offsetWidth) / 2);
-  conexao(true);
+  conexao(!S.erro, S.erro);
   $("foot").textContent = d.config.disclaimer || "";
   if (d.vazio && S.tab !== "gestao") { $("view").innerHTML = vInicio(); return; }
   d.alocacao.linhas.forEach((l) => cor(l.classe, "classe"));
