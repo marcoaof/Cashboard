@@ -15,9 +15,13 @@ Formulas:
   quanto guardei         = (renda - gastos) / renda
   falta para a meta      = meta x (base - caixa destinado a reserva) - valor da classe
   meses de reserva       = reserva / media de gastos dos ultimos 3 meses fechados
+  agenda, por dia e mes  = entrou (recebimentos feitos), saiu (gastos feitos), investido (compras e
+                           aplicacoes feitas), resgatado (vendas e resgates feitos), a receber e a
+                           pagar (previstos e atrasados com sentido de entrada ou saida)
 """
+import math
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 
 TIPOS_PREFIXO = [("LCI", "LCI"), ("LCA", "LCA"), ("CDB", "CDB"), ("TESOURO", "Tesouro Direto"),
                  ("CRI", "CRI"), ("CRA", "CRA"), ("DEBENTURE", "Debênture"), ("CONTA", "Conta"),
@@ -25,18 +29,18 @@ TIPOS_PREFIXO = [("LCI", "LCI"), ("LCA", "LCA"), ("CDB", "CDB"), ("TESOURO", "Te
 
 
 def num(v, default=0.0):
-    try:
-        return float(str(v).strip())
-    except (TypeError, ValueError):
-        return default
+    n = opt(v)
+    return default if n is None else n
 
 
 def opt(v):
-    v = str(v or "").strip()
+    """Numero do arquivo ou None. "nan" e "inf" contam como falta de dado, nao como valor."""
+    v = str(v if v is not None else "").strip()
     try:
-        return float(v) if v else None
+        n = float(v) if v else None
     except ValueError:
         return None
+    return n if n is not None and math.isfinite(n) else None
 
 
 def _ascii(s):
@@ -301,7 +305,150 @@ def _plural(n, um, varios):
     return f"{n} {um if n == 1 else varios}"
 
 
-def build(tables, params, cfg, hoje=None):
+# ---------------------------------------------------------------- agenda
+# Ordem dos grupos dentro de um dia. A tela usa a mesma chave para cor, icone e filtro.
+GRUPOS_AGENDA = ("recebimento", "gasto", "investimento", "compromisso")
+# tipo da operacao: (singular, plural, preposicao, sentido do dinheiro na conta)
+_OPERACOES = {"compra": ("Compra", "compras", "de", "saida"),
+              "venda": ("Venda", "vendas", "de", "entrada"),
+              "aplicacao": ("Aplicação", "aplicações", "em", "saida"),
+              "resgate": ("Resgate", "resgates", "de", "entrada")}
+# "evento" das datas importantes, escrito sem acento no arquivo, vira rotulo legivel
+_ROTULOS_EVENTO = {"acao": "ação", "revisao": "revisão", "conferencia": "conferência",
+                   "liquidacao": "liquidação", "vencimento": "vencimento", "pagamento": "pagamento",
+                   "recebimento": "recebimento", "lembrete": "lembrete"}
+
+
+def _dia(v):
+    """Data ISO valida (AAAA-MM-DD) ou None. Linha sem data valida fica fora da agenda."""
+    try:
+        return date.fromisoformat(str(v or "").strip()[:10])
+    except ValueError:
+        return None
+
+
+def _aberto(v):
+    """Data importante em aberto. Situacao vazia conta como aberta; maiuscula nao muda nada."""
+    return (v.get("status") or "").strip().lower() in ("", "aberto")
+
+
+def _texto(v, limite=None):
+    """Texto numa linha so. Traco sozinho conta como vazio. Com limite, corta com reticencias."""
+    s = " ".join(str(v or "").split())
+    if not s.strip("-\u2013\u2014 "):
+        return ""
+    return s if not limite or len(s) <= limite else s[:limite - 1].rstrip() + "\u2026"
+
+
+def agenda(tables, hoje, rotulos=None):
+    """Eventos de dinheiro por dia: gastos e entradas, compras e vendas, datas importantes.
+
+    Cada evento: data, grupo, titulo, detalhe, valor (ou None), status (feito, previsto,
+    atrasado), origem (nome amigavel da tabela), sentido (entrada, saida ou None), rotulo, n.
+    Despesa e operacao com data futura contam como previstas. Data importante em aberto: prevista
+    de hoje em diante, atrasada antes de hoje; com outro status, feita."""
+    rot, h = rotulos or {}, hoje.isoformat()
+    eventos = []
+
+    def add(dia, grupo, titulo, detalhe, valor, status, origem, sentido=None, rotulo="", n=1):
+        eventos.append({"data": dia, "grupo": grupo, "titulo": titulo, "detalhe": detalhe,
+                        "valor": valor, "status": status, "origem": rot.get(origem, origem),
+                        "sentido": sentido, "rotulo": rotulo, "n": n})
+
+    for l in tables.get("despesas", []):
+        d = _dia(l.get("data"))
+        if not d:
+            continue
+        entrada = l.get("tipo") == "Entrada"
+        add(d.isoformat(), "recebimento" if entrada else "gasto",
+            _texto(l.get("descricao")) or _texto(l.get("categoria")) or ("Entrada" if entrada else "Gasto"),
+            _texto(l.get("categoria"), 80), opt(l.get("valor_brl")),
+            "previsto" if d > hoje else "feito", "despesas", "entrada" if entrada else "saida")
+
+    # Operacoes iguais (mesmo dia, tipo e investimento) viram uma linha so, com o valor somado.
+    juntas = {}
+    for t in tables.get("transacoes", []):
+        d = _dia(t.get("data"))
+        if not d:
+            continue
+        tipo_txt = _texto(t.get("tipo"))
+        ativo = _texto(t.get("ativo")) or _texto(t.get("ticker"))
+        g = juntas.setdefault((d, _ascii(tipo_txt).lower(), ativo),
+                              {"n": 0, "valor": None, "classe": "", "tipo": tipo_txt})
+        g["n"] += 1
+        v = opt(t.get("valor_brl"))
+        if v is not None:
+            g["valor"] = (g["valor"] or 0.0) + v
+        g["classe"] = g["classe"] or _texto(t.get("classe"), 60)
+    for (d, tipo, ativo), g in juntas.items():
+        um, varios, prep, sentido = _OPERACOES.get(
+            tipo, (g["tipo"][:1].upper() + g["tipo"][1:] or "Operação", g["tipo"] or "operações", "de", None))
+        nome = um if g["n"] == 1 else f"{g['n']} {varios}"
+        add(d.isoformat(), "investimento", f"{nome} {prep} {ativo}" if ativo else nome, g["classe"],
+            g["valor"], "previsto" if d > hoje else "feito", "transacoes", sentido, n=g["n"])
+
+    for v in tables.get("vencimentos", []):
+        d = _dia(v.get("data"))
+        if not d:
+            continue
+        aberto = _aberto(v)
+        evento = _texto(v.get("evento"), 40)
+        chave = _ascii(evento).strip().lower()
+        rotulo = _ROTULOS_EVENTO.get(chave, evento)
+        valor = opt(v.get("valor_aprox_brl"))
+        add(d.isoformat(), "compromisso",
+            _texto(v.get("ativo"), 120) or (rotulo[:1].upper() + rotulo[1:]) or "Data importante",
+            _texto(v.get("acao"), 160), valor if valor else None,
+            ("previsto" if d >= hoje else "atrasado") if aberto else "feito", "vencimentos",
+            "saida" if chave == "pagamento" else "entrada" if chave == "recebimento" else None, rotulo)
+
+    ordem = {g: i for i, g in enumerate(GRUPOS_AGENDA)}
+    eventos.sort(key=lambda e: (e["data"], ordem[e["grupo"]], e["titulo"].lower()))
+
+    def vazio():
+        return {"entrou": 0.0, "saiu": 0.0, "investido": 0.0, "resgatado": 0.0, "a_receber": 0.0,
+                "a_pagar": 0.0, "valor_aberto": 0.0, "previstos": 0, "atrasados": 0, "n": 0}
+
+    dias, meses, fim = {}, {}, (hoje + timedelta(days=30)).isoformat()
+    janela = {"a_receber": 0.0, "a_pagar": 0.0, "n": 0}
+    for e in eventos:
+        v = e["valor"] or 0.0
+        for t in (dias.setdefault(e["data"], vazio()), meses.setdefault(e["data"][:7], vazio())):
+            t["n"] += 1
+            if e["status"] == "feito":
+                if e["grupo"] == "recebimento":
+                    t["entrou"] += v
+                elif e["grupo"] == "gasto":
+                    t["saiu"] += v
+                elif e["grupo"] == "investimento" and e["sentido"]:   # tipo desconhecido fica fora da soma
+                    t["investido" if e["sentido"] == "saida" else "resgatado"] += v
+                continue
+            t["previstos" if e["status"] == "previsto" else "atrasados"] += 1
+            t["valor_aberto"] += v
+            if e["sentido"] == "entrada":
+                t["a_receber"] += v
+            elif e["sentido"] == "saida":
+                t["a_pagar"] += v
+        if e["status"] == "previsto" and h <= e["data"] <= fim:
+            janela["n"] += 1
+            if e["sentido"] == "entrada":
+                janela["a_receber"] += v
+            elif e["sentido"] == "saida":
+                janela["a_pagar"] += v
+    # arredonda so no fim, depois de todas as somas
+    for t in [*dias.values(), *meses.values(), janela]:
+        for k, x in t.items():
+            if isinstance(x, float):
+                t[k] = round(x, 2)
+    for e in eventos:
+        if e["valor"] is not None:
+            e["valor"] = round(e["valor"], 2)
+    return {"hoje": h, "amanha": (hoje + timedelta(days=1)).isoformat(), "eventos": eventos,
+            "dias": dias, "meses": meses, "proximos_30": janela,
+            "atrasados": sum(1 for e in eventos if e["status"] == "atrasado")}
+
+
+def build(tables, params, cfg, hoje=None, rotulos=None):
     hoje = hoje or date.today()
     pos = [r for r in tables["posicoes"] if r.get("data_snapshot")]
     snaps = sorted({r["data_snapshot"] for r in pos})
@@ -376,8 +523,7 @@ def build(tables, params, cfg, hoje=None):
                      "acao": "transacoes", "botao": "Registrar compra"})
 
     eventos = sorted((v for v in tables["vencimentos"]
-                      if v.get("data", "") >= hoje.isoformat()
-                      and (v.get("status") or "aberto") == "aberto"), key=lambda v: v["data"])
+                      if v.get("data", "") >= hoje.isoformat() and _aberto(v)), key=lambda v: v["data"])
     eventos = [{"data": v["data"], "evento": v.get("evento", ""), "ativo": v.get("ativo", ""),
                 "valor": opt(v.get("valor_aprox_brl")), "acao": v.get("acao", "")} for v in eventos]
     escada = sorted(({"data": p["vencimento"], "ativo": p["ativo"], "tipo": p["tipo"],
@@ -412,6 +558,7 @@ def build(tables, params, cfg, hoje=None):
                     "total_12m": sum(g["passiva"] for g in ult12), "n_meses": len(ult12)},
         "aportes": hist_aportes, "ordem": ordem,
         "eventos": eventos, "escada": escada,
+        "agenda": agenda(tables, hoje, rotulos),
         "indicadores": _ultimos(tables["indicadores"], cfg),
         "parametros": params,
         "pendencias": pend,

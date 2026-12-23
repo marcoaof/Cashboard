@@ -83,6 +83,10 @@ Linhas iguais às que já existem são ignoradas.
   mudar as metas, grave um conjunto novo de linhas com outro nome de versão. As metas somam 100%.
 - **`despesas`**: `tipo` é `Fixo`, `Variável` ou `Entrada`. Conta como renda a entrada com
   `categoria` `Salário`, `Rendimentos`. Outras entradas (reembolso, transferência entre contas) não contam.
+- **`vencimentos`** alimenta a Agenda, junto com `despesas` e `transacoes`. Em `evento`, use `pagamento`
+  para conta a pagar e `recebimento` para dinheiro a receber: só esses dois entram nas somas de "a
+  pagar" e "a receber". Outros nomes (`vencimento`, `revisão`, `lembrete`) aparecem só como lembrete.
+  Quando a conta for paga, lance o gasto em `despesas` e peça à pessoa para encerrar a data.
 - **`aportes`**: `planejado` é o plano do mês, `executado` é o que foi feito de fato.
 - **Meta da reserva e aporte mensal** ficam em `parameters` do arquivo `config.local.json`, na pasta
   do painel: `{"Meta da reserva de emergência": 9000, "Aporte mensal": 1000}`.
@@ -185,12 +189,12 @@ v1,2026-11-01,Ações,0.30,0.25,0.35,ETF,
 
 ### `vencimentos`: Datas importantes
 
-Arquivo `data/investments/vencimentos.csv`. Vencimentos, revisões e lembretes.
+Arquivo `data/investments/vencimentos.csv`. Contas a pagar e a receber, vencimentos, revisões e lembretes. Aparecem na Agenda.
 
 | coluna | o que é | formato | obrigatória |
 |---|---|---|---|
 | `data` | Data | data AAAA-MM-DD | sim |
-| `evento` | Tipo. Ex.: vencimento, revisão, lembrete. | texto | sim |
+| `evento` | Tipo. Ex.: vencimento, revisão, lembrete. Com pagamento ou recebimento, a Agenda soma o valor no que você tem a pagar ou a receber. | texto | sim |
 | `ativo` | Sobre o quê | texto |  |
 | `classe` | Classe | texto |  |
 | `valor_aprox_brl` | Valor aproximado (R$) | reais, ponto decimal |  |
@@ -201,6 +205,7 @@ Arquivo `data/investments/vencimentos.csv`. Vencimentos, revisões e lembretes.
 ```csv
 data,evento,ativo,classe,valor_aprox_brl,acao,fonte,status
 2028-03-15,vencimento,CDB Banco X,,5000,Decidir onde reaplicar,,
+2026-12-28,pagamento,Fatura do cartão,,850,Pagar até o vencimento,,
 ```
 
 ### `despesas`: Gastos e entradas

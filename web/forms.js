@@ -57,7 +57,7 @@ function abrirAdicionar() {
       ${op("atualizar", "Atualizar valores", "Quanto vale hoje cada investimento.", "atualizar")}
       ${op("troca", "Compra ou venda", "Uma operação que você fez.", "transacoes")}
       ${op("porquinho", "Aporte", "Planejar ou registrar o investimento do mês.", "aportes")}
-      ${op("calendario", "Data importante", "Vencimento, revisão ou lembrete.", "vencimentos")}
+      ${op("calendario", "Data importante", "Conta a pagar, vencimento ou lembrete.", "vencimentos")}
       ${op("alvo", "Metas", "Reserva, aporte mensal e divisão da carteira.", "metas")}
       ${op("colar", "Importar dados", "Colar o que a sua IA organizou.", "importar")}
     </div>
@@ -67,6 +67,7 @@ function abrirAdicionar() {
 
 /* ---------------------------------------------------------------- formulario geral */
 const CATEGORIAS_GASTO = ["Alimentação", "Moradia", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Compras", "Contas", "Outros"];
+const EVENTOS = ["pagamento", "recebimento", "vencimento", "revisão", "lembrete"];
 const NOTAS_FORM = {
   transacoes: "Serve para calcular o lucro das vendas. O valor da carteira não muda sozinho: depois, use Atualizar valores.",
 };
@@ -89,6 +90,7 @@ async function abrirForm(nome, linha, opts = {}) {
     if (["fonte", "obs", "descricao"].includes(c.name)) return [];
     const usados = [...new Set(dados.rows.map((r) => r[c.name]).filter(Boolean))];
     if (c.name === "classe") return [...new Set([...classesDaCarteira(d), ...usados])];
+    if (c.name === "evento") return [...EVENTOS, ...usados.filter((u) => !EVENTOS.some((e) => semAcento(e) === semAcento(u)))];
     if (c.name === "ativo" && nome !== "posicoes") return [...new Set([...d.posicoes.map((p) => p.ativo), ...usados])];
     return usados.length <= 60 ? usados : [];
   };
@@ -582,7 +584,7 @@ async function abrirIA() {
 async function trocarPasta(pasta, criar) {
   await api("/api/config", { method: "PUT", body: { data_directory: pasta, create: !!criar } });
   fecharModal();
-  Object.assign(S, { sim: null, aporte: null, doc: null, classe: "", tipo: "", mes: null, busca: "" });
+  Object.assign(S, { sim: null, aporte: null, doc: null, classe: "", tipo: "", mes: null, busca: "", agDia: null, agMes: null, agTodos: false });
   await carregar();
 }
 async function abrirComecar() {
@@ -643,6 +645,11 @@ const ACOES = {
   transacoes: grava(() => abrirForm("transacoes")),
   aportes: grava(() => abrirForm("aportes")),
   vencimentos: grava(() => abrirForm("vencimentos")),
+  // "+ Evento" da agenda: data importante ja com o dia escolhido
+  evento: grava(() => abrirForm("vencimentos", null, { valores: { data: S.agDia || (S.d && S.d.agenda ? S.d.agenda.hoje : hojeISO()) } })),
+  agenda: () => irPara("agenda"),
+  // "Ficou para tras": leva para a lista onde se muda a situacao
+  datas: () => { Object.assign(S, { gestao: "lancamentos", tabela: "vencimentos", linhas: null, busca: "" }); irPara("gestao"); },
   metas: grava(() => abrirMetas()),
   importar: grava(() => abrirImportar()),
   ia: () => abrirIA(),
